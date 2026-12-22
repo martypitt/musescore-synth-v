@@ -97,7 +97,11 @@ one reads and writes only `~/Documents/MuseScore4/SynthVSync`. The source is sho
 node test/core_test.js && lua test/sync_test.lua   # tests (needs node and lua)
 ./install.sh                                        # install into MuseScore and Synthesizer V
 ./package.sh                                        # build dist/musescore-synth-v-<version>.zip
+./tag-release.sh -p 1.2.3                           # release: tests, version bump, tag, push
 ```
+
+Pushing a version tag (no `v` prefix) makes GitHub Actions run the tests, build the zip and publish a GitHub
+release with it attached. Pushes to `main` and pull requests run the tests only.
 
 `CLAUDE.md` has the design notes and what is known about both applications' scripting APIs.
 

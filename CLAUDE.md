@@ -31,6 +31,13 @@ transport on playback.
 
 Repo: https://github.com/martypitt/musescore-synth-v (public, MIT).
 
+## Releasing
+
+Same convention as the user's other projects (nebula): `./tag-release.sh [-f] [-p] <version>`, version without a `v`
+prefix. It runs the tests, writes the version into the QML, commits "Release <version>", tags, and with `-p` pushes.
+`.github/workflows/build.yml` runs the tests on pushes to `main` and PRs; on a version tag it also checks the tag
+matches the QML version, runs `package.sh`, and publishes a GitHub release with the zip. Only release when the user asks.
+
 ## Commands
 
 ```sh

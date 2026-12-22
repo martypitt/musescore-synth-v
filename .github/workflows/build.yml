@@ -1,0 +1,62 @@
+name: Build
+
+on:
+  push:
+    branches: [ "main" ]
+    # Release tags, as created by tag-release.sh. The tag run publishes a GitHub
+    # release with the packaged zip attached.
+    tags: [ '[0-9]+.[0-9]+.[0-9]+*' ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # Synthesizer V embeds Lua 5.4. The tests call it as `lua`.
+      - name: Install Lua 5.4
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.4
+          sudo ln -sf "$(command -v lua5.4)" /usr/local/bin/lua
+          sudo ln -sf "$(command -v luac5.4)" /usr/local/bin/luac
+          lua -v
+      - name: Check the Synthesizer V script compiles
+        run: luac -p synthv/MuseScoreSync.lua
+      - name: Test
+        run: |
+          node test/core_test.js
+          lua test/sync_test.lua
+
+  release:
+    needs: test
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      # tag-release.sh writes the version into the plugin before tagging. A tag
+      # pushed by hand without that would ship a zip with the wrong version.
+      - name: Check the tag matches the plugin version
+        run: |
+          version=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' musescore/synthv_sync/synthv_sync.qml | head -1)
+          if [ "$version" != "${{ github.ref_name }}" ]; then
+            echo "Tag ${{ github.ref_name }} does not match plugin version ${version}. Use ./tag-release.sh."
+            exit 1
+          fi
+      - name: Package
+        run: ./package.sh
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/*.zip \
+            --title "${{ github.ref_name }}" \
+            --generate-notes \
+            --verify-tag
