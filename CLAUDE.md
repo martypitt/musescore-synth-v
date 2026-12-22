@@ -11,10 +11,11 @@ cloud-saved; that does not affect anything here.
 
 ## Status
 
-First working version written and installed. Logic is tested outside the apps; **the
-real plugin and script have not yet been run inside MuseScore / Synth V**. Next step is
-the user's first end-to-end try, then fixing whatever breaks. The QML could not be
-linted (no `qmllint` here), so load errors are possible: check MuseScore's log.
+Working end to end on the user's machine: notes, lyrics and bar edits sync into the Synth V instance in MuseScore's
+mixer. Fixes made after real use are tested outside the apps (node and lua), but the latest plugin build (project
+buttons removed) has not been run in MuseScore yet. The QML cannot be linted here (no `qmllint`), so after any QML
+change check MuseScore's log for load errors. Still unconfirmed: whether the mixer instance follows MuseScore's
+transport on playback.
 
 ## Layout
 
@@ -25,9 +26,10 @@ linted (no `qmllint` here), so load errors are possible: check MuseScore's log.
 - `test/core_test.js`: `node test/core_test.js` (needs `lua` on PATH for one round-trip check).
 - `test/sync_test.lua`: `lua test/sync_test.lua` from the repo root. Runs the script against a mock of the Synth V API.
 - `install.sh`: copies both halves into place.
+- `package.sh`: builds `dist/musescore-synth-v-<version>.zip` (version read from the QML). `README.md` is the user-facing guide; macOS only for now.
 - `spikes/`: the feasibility spikes that produced the facts below. Kept for reference; no longer installed.
 
-Not a git repository yet.
+Repo: https://github.com/martypitt/musescore-synth-v (public, MIT).
 
 ## Commands
 
@@ -67,6 +69,9 @@ Synth V Lua script (SV:setTimeout loop, 200 ms)
 - **Pairing.** The plugin stores `{syncId, staves, joinHyphenated, verse}` as JSON in the score's
   `synthvSync` meta tag. `active.lua` in the sync folder names the score currently being watched.
   An unlinked Synth V project is offered that score; on OK the script stores `mssSyncId` in project script data.
+- **No project buttons.** A "New / Choose / Open project" section was built and then removed: the user's Synth V is
+  the VST instance in MuseScore's mixer, which has no project file. Linking is by the prompt in the Synth V script.
+  (`M.linkDecision` still accepts a `projectPath` in `active.lua`, but the plugin no longer writes one.)
 - **Track mapping.** One ticked staff -> one library note group (script data `mssTrack` = staff eid)
   referenced from its own track. Other tracks and groups are never touched.
 
@@ -99,7 +104,10 @@ MuseScore 4.7.7 plugin API:
 - `onScoreStateChanged` **never fires** in any 4.x (no emitter in source; issue #20290, fix PR #34893 unmerged). Polling is the only option.
 - No background or docked plugins. `pluginType: "dialog"` window must stay open. QML `Timer` works.
 - `FileIO` writes are **only allowed under `~/Documents/MuseScore4` or the temp dir**. Reads are unrestricted. `write` does not create folders.
-- Every chord, note, lyric, measure, staff has a stable `eid`. Confirmed stable across lyric edits, pitch and
+- **Elements created since the last save all share a placeholder eid** (`//////////P_//////////P`); real eids are
+  assigned on save. The spike missed this. `core.js assignIds` gives such chords temporary ids carried between polls,
+  and the Lua side re-attaches a note whose id changed but whose last-pushed onset and pitch match (`applyTrack` adoption).
+- Otherwise every chord, note, lyric, measure, staff has a stable `eid`. Confirmed stable across lyric edits, pitch and
   duration changes, bar insert, delete-then-undo, and save on a cloud score. No missing or duplicate eids seen.
 - Lyric text changes are visible per keystroke while typing, hence the one-poll debounce.
 - Reading all 9 staves x 4 voices (2,572 chords) plus JSON cost about 38 ms.
@@ -117,6 +125,16 @@ Synthesizer V Studio 2 Pro 2.3.0 scripting:
 - Lyric conventions: `+` next syllable of the previous word, `-` sustain, `br` breath.
 - Project files (`.svp`) are JSON but Synth V does not reload them from disk; import only replaces or appends. Hence the script approach.
 
+## How the user actually runs Synth V
+
+Synth V is loaded as a **VST instrument on the vocal staff in MuseScore's mixer** (that is the "Plugin" host the
+spike saw). That instance holds its own embedded project with no file, and is what MuseScore playback goes through.
+The standalone app opened by the window's project buttons is a separate project that syncs but is not heard on
+MuseScore playback. So the instance to sync is the mixer one: open it from the mixer and run the script there
+(it links by prompt, since `getFileName()` is empty). A project whose `mssSyncId` has no snapshot file (for example
+the leftover `spike-123` from the spike) is treated as a stale link and offered the active score.
+Open question: whether the VST instance follows MuseScore's transport on playback.
+
 ## Known limits and open items
 
 - **Repeats and voltas are not unrolled.** The plugin API does not expose playback order; the score syncs as written.
@@ -126,7 +144,10 @@ Synthesizer V Studio 2 Pro 2.3.0 scripting:
 - A joined word is plain concatenation, so abbreviated syllables ("fin-'lly" -> "finlly") need fixing in Synth V (the fix sticks).
 - Unverified in the real apps: removing/re-adding the tempo and measure mark at position 0; whether `setMetaTag` inside
   `startCmd`/`endCmd` marks the score dirty so the sync ID persists; the custom-styled checkboxes in the plugin window.
-- If the sync ID fails to persist in the score, reopening it would generate a new ID and orphan the linked Synth V project. Watch for this.
+- The sync ID was seen changing between plugin opens (the meta tag was not persisting, at least without a save). It is
+  now derived from the first measure's eid when no tag is stored, and the script follows an ID change when the old and
+  new snapshots have the same title (`M.sameScore`), asking otherwise. Whether the meta tag ever persists is still unverified,
+  which also affects the saved staff selection.
 - Poll cost runs on MuseScore's UI thread; only ticked staves are read, but keep an eye on it for large scores.
 - Later ideas: multiple verses, divisi, unrolled repeats, a thin QML wrapper so plugin logic can reload without restarting MuseScore.
 

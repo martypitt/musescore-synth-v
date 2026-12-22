@@ -21,7 +21,7 @@ MuseScore {
     pluginType: "dialog"
     requiresScore: true
     width: 420
-    height: 460
+    height: 500
 
     readonly property int pollMs: 250
     property string syncDir: ""
@@ -38,11 +38,11 @@ MuseScore {
     property string errorText: ""
     property string svStatus: "Waiting for Synthesizer V (run Scripts > MuseScore Sync there)"
     property int pollCount: 0
+    property var idState: ({})          // per staff: temporary ids for notes MuseScore has not given an eid yet
 
     FileIO { id: snapshotFile; onError: function (msg) { root.errorText = msg } }
     FileIO { id: activeFile; onError: function (msg) { root.errorText = msg } }
     FileIO { id: statusFile }
-
     Timer {
         id: timer
         interval: root.pollMs
@@ -57,7 +57,7 @@ MuseScore {
         snapshotFile.source = syncDir + syncId + ".snapshot.lua"
         statusFile.source = syncDir + syncId + ".status.json"
         activeFile.source = syncDir + "active.lua"
-        activeFile.write("return " + Core.toLua({ syncId: syncId, title: scoreTitle() }) + "\n")
+        writeActive()
         timer.start()
         poll()
     }
@@ -72,7 +72,11 @@ MuseScore {
     }
 
     function scoreTitle() {
-        return attempt(function () { return curScore.title }, "") || attempt(function () { return curScore.scoreName }, "") || "untitled"
+        return attempt(function () { return curScore.scoreName }, "") || attempt(function () { return curScore.title }, "") || "untitled"
+    }
+
+    function writeActive() {
+        activeFile.write("return " + Core.toLua({ syncId: syncId, title: scoreTitle() }) + "\n")
     }
 
     // ---- settings, stored in the score itself --------------------------------
@@ -85,7 +89,10 @@ MuseScore {
         if (saved.verse !== undefined) verse = saved.verse
         root.savedStaves = saved.staves || null
         if (!syncId) {
-            syncId = Core.newSyncId()
+            // Prefer an id derived from the score itself (its first measure's
+            // eid), so the link survives even if the meta tag never gets saved.
+            var eid = attempt(function () { return curScore.firstMeasure.eid }, "")
+            syncId = Core.isPlaceholderEid(eid) ? Core.newSyncId() : "s" + String(eid).replace(/[^A-Za-z0-9]/g, "").substring(0, 20)
             saveSettings()
         }
     }
@@ -235,6 +242,11 @@ MuseScore {
         return { measures: Core.buildMeasureMarks(measures), tempo: Core.buildTempoMarks(tempos) }
     }
 
+    function staffIdState(staffId) {
+        if (!idState[staffId]) idState[staffId] = {}
+        return idState[staffId]
+    }
+
     function buildSnapshot() {
         var cursor = curScore.newCursor()
         var tracks = []
@@ -244,7 +256,8 @@ MuseScore {
             tracks.push({
                 id: row.id,
                 name: row.name,
-                notes: Core.buildNotes(readStaff(cursor, row.idx), { joinHyphenated: joinHyphenated })
+                notes: Core.buildNotes(Core.assignIds(readStaff(cursor, row.idx), staffIdState(row.id)),
+                                       { joinHyphenated: joinHyphenated })
             })
         }
         var timeline = readTimeline(cursor)
@@ -320,6 +333,16 @@ MuseScore {
 
             Text {
                 width: parent.width
+                color: "#555"
+                wrapMode: Text.WordWrap
+                text: "In Synthesizer V, run Scripts > MuseScore Sync once per session. "
+                    + "To hear it on MuseScore playback, use the Synthesizer V instrument in MuseScore's mixer."
+            }
+
+            Rectangle { width: parent.width; height: 1; color: "#ccc" }
+
+            Text {
+                width: parent.width
                 color: "#111"
                 font.bold: true
                 text: "Staves to sync"
@@ -328,7 +351,7 @@ MuseScore {
             ListView {
                 id: staffList
                 width: parent.width
-                height: 190
+                height: 170
                 clip: true
                 model: root.staffRows
                 delegate: CheckBox {

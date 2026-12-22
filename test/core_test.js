@@ -62,4 +62,28 @@ const out = execFileSync("lua", ["-e",
   "local t = " + C.toLua(value) + " io.write(t.rev, '|', t.title, '|', #t.list, '|', tostring(t.list[3]), '|', t.nested.a)"]).toString();
 assert.strictEqual(out, '3|It’s "q" \\ \u{1F600}|4|true|b');
 
+// notes MuseScore has not given an eid yet all share a placeholder
+{
+  const P = "//////////P_//////////P";
+  assert.ok(C.isPlaceholderEid(P) && C.isPlaceholderEid("") && !C.isPlaceholderEid("lIgeHrCWFuI_BcEADZ+ePxH"));
+  const state = {};
+  const first = C.assignIds([chord("real", 0, 120, 60), chord(P, 120, 120, 62), chord(P, 240, 120, 64)], state);
+  const ids = first.map(c => c.eid);
+  assert.strictEqual(ids[0], "real");
+  assert.ok(ids[1].startsWith("tmp-") && ids[2].startsWith("tmp-") && ids[1] !== ids[2]);
+  // same ticks next poll: same ids
+  let again = C.assignIds([chord("real", 0, 120, 60), chord(P, 120, 120, 62), chord(P, 240, 120, 64)], state);
+  assert.deepStrictEqual(again.map(c => c.eid), ids);
+  // a bar inserted before them: all moved, ids carried by order
+  again = C.assignIds([chord("real", 0, 120, 60), chord(P, 1560, 120, 62), chord(P, 1680, 120, 64)], state);
+  assert.deepStrictEqual(again.map(c => c.eid), ids);
+  // one more new note elsewhere: existing ones keep theirs, the new one gets a fresh id
+  again = C.assignIds([chord(P, 0, 120, 60), chord(P, 1560, 120, 62), chord(P, 1680, 120, 64)], state);
+  assert.deepStrictEqual(again.slice(1).map(c => c.eid), ids.slice(1));
+  assert.ok(again[0].eid.startsWith("tmp-") && ids.indexOf(again[0].eid) < 0);
+  // saved: real eids arrive and are used as they are
+  again = C.assignIds([chord("a", 0, 120, 60), chord("b", 1560, 120, 62), chord("c", 1680, 120, 64)], state);
+  assert.deepStrictEqual(again.map(c => c.eid), ["a", "b", "c"]);
+}
+
 console.log("core tests passed");

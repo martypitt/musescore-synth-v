@@ -28,6 +28,56 @@ function cleanLyric(text, strip) {
     return t.replace(/\s+/g, " ").trim();
 }
 
+// MuseScore gives elements created since the last save a placeholder eid that
+// is the same for all of them (all slashes: "//////////P_//////////P"), so it
+// cannot identify a note. Anything like that, or any eid seen twice, counts as
+// "no id yet".
+function isPlaceholderEid(eid) {
+    return !eid || /^[\/P_]+$/.test(String(eid));
+}
+
+// Give every chord a usable id, in place. Chords with a real eid keep it.
+// Chords without one get a temporary id that is carried from poll to poll:
+// matched by tick, or by order when the same number of them all moved (a bar
+// inserted earlier). state is kept by the caller per staff; pass {} at first.
+// When the score is saved the real eid appears and the Synthesizer V side
+// re-attaches the note by position and pitch.
+function assignIds(chords, state) {
+    var counts = {};
+    var i;
+    for (i = 0; i < chords.length; i++) {
+        var e = chords[i].eid;
+        counts[e] = (counts[e] || 0) + 1;
+    }
+    var temps = [];
+    for (i = 0; i < chords.length; i++) {
+        if (isPlaceholderEid(chords[i].eid) || counts[chords[i].eid] > 1) temps.push(chords[i]);
+    }
+    var prev = state.temps || [];
+    var byTick = {};
+    for (i = 0; i < prev.length; i++) byTick[prev[i].tick] = prev[i].id;
+    if (!state.session) state.session = newSyncId().substring(0, 6);
+    state.counter = state.counter || 0;
+
+    var sameCount = (prev.length === temps.length);
+    var used = {};
+    var next = [];
+    for (i = 0; i < temps.length; i++) {
+        var id = byTick[temps[i].tick];
+        if (id && used[id]) id = null;
+        if (!id && sameCount && !used[prev[i].id] && byTick[temps[i].tick] === undefined) id = prev[i].id;
+        if (!id || used[id]) {
+            state.counter++;
+            id = "tmp-" + state.session + "-" + state.counter;
+        }
+        used[id] = true;
+        temps[i].eid = id;
+        next.push({ tick: temps[i].tick, id: id });
+    }
+    state.temps = next;
+    return chords;
+}
+
 // Merge tied chords into single notes. The merged note keeps the id of the
 // first chord in the tie chain, so lengthening a tie never changes identity.
 function mergeTies(chords) {
@@ -181,7 +231,7 @@ function newSyncId() {
 
 if (typeof module !== "undefined" && module.exports) {
     module.exports = {
-        buildNotes: buildNotes, mergeTies: mergeTies, cleanLyric: cleanLyric,
+        buildNotes: buildNotes, mergeTies: mergeTies, assignIds: assignIds, isPlaceholderEid: isPlaceholderEid, cleanLyric: cleanLyric,
         buildMeasureMarks: buildMeasureMarks, buildTempoMarks: buildTempoMarks,
         toLua: toLua, newSyncId: newSyncId
     };

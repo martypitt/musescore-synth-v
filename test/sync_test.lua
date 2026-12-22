@@ -262,5 +262,35 @@ eq(regions[1].from, 10, "regions: first from")
 eq(regions[1].to, 30, "regions: first to")
 eq(regions[2].to, math.huge, "regions: tail is open ended")
 
+-- a note whose id changed (saved, or deleted and retyped) keeps its tweaks -------------
+do
+  local p = newProject()
+  M.apply(p, snapshot({ note("tmp-1", 0, 480, 60, "one"), note("x", 480, 480, 62, "two") }))
+  local g = p.groups[1]
+  byId(g, "tmp-1").phonemes = "w ah n"
+  local s = M.apply(p, snapshot({ note("real-eid", 0, 240, 60, "one"), note("x", 480, 480, 62, "two") }))
+  eq(s.created, 0, "adopt: nothing created")
+  eq(s.removed, 0, "adopt: nothing removed")
+  eq(byId(g, "real-eid").phonemes, "w ah n", "adopt: tweaks kept under the new id")
+  eq(byId(g, "real-eid").dur, Q / 2, "adopt: other changes still applied")
+  eq(byId(g, "tmp-1"), nil, "adopt: old id gone")
+  -- a different pitch at that position is a different note
+  s = M.apply(p, snapshot({ note("other", 0, 240, 67, "one"), note("x", 480, 480, 62, "two") }))
+  eq(s.created, 1, "adopt: different pitch is recreated")
+  eq(s.removed, 1, "adopt: and the old one removed")
+end
+
+eq(M.sameScore(nil, { title = "A" }), true, "relink: old id never wrote a snapshot")
+eq(M.sameScore({ title = "A" }, { title = "A" }), true, "relink: same title")
+eq(M.sameScore({ title = "A" }, { title = "B" }), false, "relink: different score")
+
+-- linking an unlinked project ----------------------------------------------------
+eq(M.linkDecision(nil, "/a/b.svp"), "none", "link: nothing active")
+eq(M.linkDecision({ syncId = "x" }, ""), "ask", "link: no project named, ask")
+eq(M.linkDecision({ syncId = "x", projectPath = "/a/Song.svp" }, "/a/Song.svp"), "link", "link: same path")
+eq(M.linkDecision({ syncId = "x", projectPath = "/a/Song.svp" }, "Song.svp"), "link", "link: same file name")
+eq(M.linkDecision({ syncId = "x", projectPath = "/a/Song.svp" }, "/a/Other.svp"), "ask", "link: different project, ask")
+eq(M.linkDecision({ syncId = "x", projectPath = "/a/Song.svp" }, ""), "ask", "link: unsaved project, ask")
+
 print(checks .. " checks, " .. failures .. " failed")
 os.exit(failures == 0 and 0 or 1)

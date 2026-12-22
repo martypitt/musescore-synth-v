@@ -258,6 +258,42 @@ function M.applyTrack(project, t, division)
     entries[#entries + 1] = entry
   end
 
+  -- A note whose MuseScore id changed but which is otherwise where we left it
+  -- (same last-pushed onset and pitch) is the same note: MuseScore only gives
+  -- new notes a permanent id when the score is saved, and delete-and-retype
+  -- makes a new id too. Re-attach instead of deleting and recreating, so the
+  -- Synthesizer V edits on it survive.
+  if #toRemove > 0 then
+    local orphans = {}
+    for i, note in ipairs(toRemove) do
+      local key = tostring(note:getScriptData("mssOnset")) .. ":" .. tostring(note:getScriptData("mssPitch"))
+      orphans[key] = orphans[key] or {}
+      table.insert(orphans[key], i)
+    end
+    local adopted = {}
+    for _, n in ipairs(t.notes or {}) do
+      if not existing[n.id] then
+        local want = target[n.id]
+        local list = orphans[tostring(want.onset) .. ":" .. tostring(want.pitch)]
+        if list and #list > 0 then
+          local index = table.remove(list, 1)
+          local note = toRemove[index]
+          note:setScriptData("mssId", n.id)
+          existing[n.id] = note
+          adopted[index] = true
+          for _, e in ipairs(entries) do
+            if e.note == note then e.removing = nil end
+          end
+        end
+      end
+    end
+    local remaining = {}
+    for i, note in ipairs(toRemove) do
+      if not adopted[i] then remaining[#remaining + 1] = note end
+    end
+    toRemove = remaining
+  end
+
   -- Notes added by hand in Synthesizer V ride along when the notes on both
   -- sides of them move by the same amount (e.g. a bar inserted earlier on).
   local kept = {}
@@ -368,17 +404,44 @@ local function writeStatus(syncId, fields)
   end
 end
 
--- A project with no link yet: offer to link it to the score MuseScore is
--- currently syncing.
+local function baseName(path)
+  return (tostring(path or ""):match("([^/]+)$")) or ""
+end
+
+-- What to do with a project that has no link yet, given the score MuseScore is
+-- watching: "link" silently when it is the project that score names, otherwise
+-- "ask". "none" when there is nothing to link to.
+function M.linkDecision(active, fileName)
+  if not active or not active.syncId then return "none" end
+  local wanted = active.projectPath
+  if wanted and wanted ~= "" and fileName and fileName ~= "" then
+    if fileName == wanted or baseName(fileName) == baseName(wanted) then return "link" end
+  end
+  return "ask"
+end
+
+-- old: the snapshot the project is linked to (nil if it never existed).
+function M.sameScore(old, active)
+  if not old then return true end
+  return old.title ~= nil and old.title ~= "" and old.title == active.title
+end
+
 local function tryLink(project)
   local active = loadTable(M.ROOT .. "active.lua")
-  if not active or not active.syncId or session.declined[active.syncId] then return nil end
-  local ok = SV:showOkCancelBox("MuseScore Sync",
-    "Link this Synthesizer V project to the MuseScore score \"" .. tostring(active.title or "untitled")
-    .. "\"?\n\nThe score's vocal staves will be added as new tracks and kept up to date.")
-  if not ok then
-    session.declined[active.syncId] = true
-    return nil
+  local decision = M.linkDecision(active, project:getFileName())
+  if decision == "none" or session.declined[active.syncId] then return nil end
+  if decision == "ask" then
+    local expected = ""
+    if active.projectPath and active.projectPath ~= "" then
+      expected = "\n\nThat score is normally linked to " .. baseName(active.projectPath) .. "."
+    end
+    local ok = SV:showOkCancelBox("MuseScore Sync",
+      "Link this Synthesizer V project to the MuseScore score \"" .. tostring(active.title or "untitled")
+      .. "\"?\n\nThe score's vocal staves will be added as new tracks and kept up to date." .. expected)
+    if not ok then
+      session.declined[active.syncId] = true
+      return nil
+    end
   end
   project:setScriptData("mssSyncId", active.syncId)
   return active.syncId
@@ -386,7 +449,24 @@ end
 
 function M.tick()
   local project = SV:getProject()
-  local syncId = project:getScriptData("mssSyncId") or tryLink(project)
+  local syncId = project:getScriptData("mssSyncId")
+  if syncId then
+    -- Linked, but MuseScore is now syncing under a different id. If it is the
+    -- same score (same title, or the old id never wrote a snapshot) follow it;
+    -- otherwise ask once.
+    local active = loadTable(M.ROOT .. "active.lua")
+    if active and active.syncId and active.syncId ~= syncId and not session.declined[active.syncId] then
+      local old = loadTable(M.ROOT .. syncId .. ".snapshot.lua")
+      if M.sameScore(old, active) then
+        project:setScriptData("mssSyncId", active.syncId)
+        syncId = active.syncId
+      else
+        syncId = tryLink(project) or syncId
+      end
+    end
+  elseif not syncId then
+    syncId = tryLink(project)
+  end
   if not syncId then return end
 
   local path = M.ROOT .. syncId .. ".snapshot.lua"
